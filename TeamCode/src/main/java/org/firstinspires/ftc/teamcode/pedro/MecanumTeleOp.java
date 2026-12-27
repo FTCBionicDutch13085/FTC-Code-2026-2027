@@ -1,0 +1,312 @@
+package org.firstinspires.ftc.teamcode.pedro;
+
+import static org.firstinspires.ftc.teamcode.pedro.Constants.Outtake;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.D;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.F;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.I;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.P;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.TARGET_VELOCITY1;
+import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.TARGET_VELOCITY2;
+
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+@TeleOp
+public class MecanumTeleOp extends LinearOpMode {
+    // Shooter velocity settings
+    private double shooterVelocity = 1500;            // Target shooting velocity in ticks/sec
+    private final double shooterIdleVelocity = 750;   // Baseline idle velocity (~0.3 power)
+    private boolean shooterDebounce = false;
+    // Automated 4-shot state machine
+    private enum ShootState {
+        IDLE,
+        SPOOL_UP,
+        OPEN_GATE,
+        CLOSE_GATE_PAUSE
+    }
+    private ShootState shootState = ShootState.IDLE;
+    private int shotsCompleted = 0;
+    private final ElapsedTime shootTimer = new ElapsedTime();
+    private final ElapsedTime speedTimer = new ElapsedTime();
+    private final double[] shotVelocities = new double[4];
+
+    // Toggle states and debounces
+    private boolean yDebounce = false;
+
+    private boolean transferOn = false;
+    private boolean aDebounce = false;
+
+    private boolean intakeOn = false;
+    private boolean bDebounce = false;
+
+    // Servo adjust position and debounce
+    private double adjustPosition = 0.14;
+    private boolean adjustDebounce = false;
+
+    @Override
+    public void runOpMode() throws InterruptedException {
+        // Initialize hardware from Constants
+        Constants.create(hardwareMap);
+
+        // Reverse the right side motors
+        Constants.front_right.setDirection(DcMotorEx.Direction.REVERSE);
+        Constants.back_right.setDirection(DcMotorEx.Direction.REVERSE);
+
+        if (Constants.transfer != null) {
+            Constants.transfer.setDirection(DcMotorSimple.Direction.REVERSE);
+        }
+
+        // Set ZeroPowerBehavior to BRAKE to stop drifting
+        {
+            Constants.front_left.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            Constants.back_left.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            Constants.front_right.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            Constants.back_right.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        }
+
+        // Configure both Outtake motors for velocity control
+        if (Outtake != null) {
+            Outtake.setDirection(DcMotorEx.Direction.REVERSE);
+            Outtake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            Outtake.setVelocityPIDFCoefficients(D,I,P,F);
+            double activeTarget = gamepad1.y ? TARGET_VELOCITY1 : TARGET_VELOCITY2;
+            Outtake.setVelocity(activeTarget);
+            double curvelocity = Outtake.getVelocity();
+            double error = activeTarget - curvelocity;
+        }
+        if (Constants.Outtake2nd != null) {
+            Constants.Outtake2nd.setDirection(DcMotorEx.Direction.REVERSE);
+            Constants.Outtake2nd.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        }
+
+        // Initialize gate servo position to closed (0.11)
+        if (Constants.gate != null) {
+            Constants.gate.setPosition(0.11);
+        }
+
+        // Initialize adjust servo position
+        if (Constants.adjust != null) {
+            Constants.adjust.setPosition(0.34);
+        }
+
+        waitForStart();
+
+        if (isStopRequested()) return;
+
+        while (opModeIsActive()) {
+            drive();
+                if (gamepad1.y && !yDebounce && shootState == ShootState.IDLE) {
+                    shotsCompleted = 0;
+                    speedTimer.reset();
+                    shootState = ShootState.SPOOL_UP;
+                    yDebounce = true;
+                } else if (!gamepad1.y) {
+                    yDebounce = false;
+                }
+            // Automated Shooter & Gate State Machine (4 shots sequence)
+            switch (shootState) {
+                case IDLE:
+                    // Outtake motors run continuously at baseline idle velocity (~0.3 speed)
+                    if (Outtake != null) Outtake.setVelocity(shooterIdleVelocity);
+                    if (Constants.Outtake2nd != null) Constants.Outtake2nd.setVelocity(shooterIdleVelocity);
+
+                    // Gate defaults to closed position (0.11), or manual open (0.22) if holding right_bumper
+                    if (Constants.gate != null) {
+                        if (gamepad1.right_bumper) {
+                            Constants.gate.setPosition(0.22); // manual open
+                        } else {
+                            Constants.gate.setPosition(0.11); // closed
+                        }
+                    }
+                    break;
+
+                case SPOOL_UP:
+                    // Spool up Outtake motors to target shooting velocity (1600 TPS)
+                    if (Outtake != null) Outtake.setVelocity(shooterVelocity);
+                    if (Constants.Outtake2nd != null) Constants.Outtake2nd.setVelocity(shooterVelocity);
+
+                    // Gate stays closed while spooling up
+                    if (Constants.gate != null) {
+                        Constants.gate.setPosition(0.11);
+                    }
+
+                    // Check if current velocity has reached target velocity within +/- 5 TPS tolerance
+                    double currentVel = (Outtake != null) ? Outtake.getVelocity() : 0.0;
+                    boolean inTolerance = Math.abs(currentVel - shooterVelocity) <= 20;
+                    // Guaranteed minimum 0.1s spool time AND speed within tolerance before opening gate
+
+                    if (inTolerance) {
+                        if (speedTimer.seconds() >= .1) {
+                            if (shotsCompleted >= 0 && shotsCompleted < 4) {
+                                shotVelocities[shotsCompleted] = currentVel;
+                            }
+                            shootTimer.reset();
+                            shootState = ShootState.OPEN_GATE;
+                        }
+                    } else {
+                        // Velocity out of tolerance, reset 0.1s timer
+                        speedTimer.reset();
+                    }
+                    break;
+
+                case OPEN_GATE:
+                    // Outtake continues running at target shooting velocity
+                    if (Outtake != null) Outtake.setVelocity(shooterVelocity);
+                    if (Constants.Outtake2nd != null) Constants.Outtake2nd.setVelocity(shooterVelocity);
+
+                    // Open gate to position 0.22
+                    if (Constants.gate != null) {
+                        Constants.gate.setPosition(0.22);
+                    }
+
+                    // Hold gate open for shot duration (0.15s), then close gate and count shot
+                    if (shootTimer.seconds() >= .15) {
+                        shotsCompleted++;
+                        if (Constants.gate != null) {
+                            Constants.gate.setPosition(0.11); // close gate
+                        }
+                        shootTimer.reset();
+
+                        if (shotsCompleted < 4) {
+                            shootState = ShootState.CLOSE_GATE_PAUSE;
+                        } else {
+                            shootState = ShootState.IDLE; // finished 4 shots, return to baseline idle
+                        }
+                    }
+                    break;
+
+                case CLOSE_GATE_PAUSE:
+                    // Keep Outtake running at target shooting velocity during pause
+                    if (Outtake != null) Outtake.setVelocity(shooterVelocity);
+                    if (Constants.Outtake2nd != null) Constants.Outtake2nd.setVelocity(shooterVelocity);
+
+                    // Gate remains closed to let next element feed into place
+                    if (Constants.gate != null) {
+                        Constants.gate.setPosition(0.11);
+                    }
+
+                    // Pause for consistent duration (0.25s) between shots, then reset speedTimer and verify speed
+                    if (shootTimer.seconds() >= 0.25) {
+                        speedTimer.reset();
+                        shootState = ShootState.SPOOL_UP;
+                    }
+                    break;
+            }
+
+            // Toggle Transfer motor on/off with A button press
+            if (gamepad1.a && !aDebounce) {
+                transferOn = !transferOn;
+                aDebounce = true;
+            } else if (!gamepad1.a) {
+                aDebounce = false;
+            }
+            //Transfer
+            {
+                if (Constants.transfer != null) {
+                    if (transferOn) {
+                        Constants.transfer.setPower(1.0);
+                    } else {
+                        Constants.transfer.setPower(0);
+                    }
+                }
+            }
+
+            // Toggle Intake motor on/off with B button press (runs at 0.75 speed)
+            if (gamepad1.b && !bDebounce) {
+                intakeOn = !intakeOn;
+                bDebounce = true;
+            } else if (!gamepad1.b) {
+                bDebounce = false;
+            }
+            //Intake
+            {
+                if (Constants.Intake != null) {
+                    if (intakeOn) {
+                        Constants.Intake.setPower(0.75);
+                    } else {
+                        Constants.Intake.setPower(0);
+                    }
+                }
+            }
+
+            // Servo adjust control (dpad_left to decrease, dpad_right to increase position)
+            if (Constants.adjust != null) {
+                if (gamepad1.dpad_left && !adjustDebounce) {
+                    adjustPosition = Math.max(0.0, adjustPosition - 0.02);
+                    Constants.adjust.setPosition(adjustPosition);
+                    adjustDebounce = true;
+                } else if (gamepad1.dpad_right && !adjustDebounce) {
+                    adjustPosition = Math.min(1.0, adjustPosition + 0.02);
+                    Constants.adjust.setPosition(adjustPosition);
+                    adjustDebounce = true;
+                } else if (!gamepad1.dpad_left && !gamepad1.dpad_right) {
+                    adjustDebounce = false;
+                }
+            }
+
+            // Adjust shooter velocity setting with dpad_up and dpad_down
+            if (gamepad1.dpad_up && !shooterDebounce) {
+                shooterVelocity = Math.min(2500, shooterVelocity + 50);
+                shooterDebounce = true;
+            } else if (gamepad1.dpad_down && !shooterDebounce) {
+                shooterVelocity = Math.max(0, shooterVelocity - 50);
+                shooterDebounce = true;
+            } else if (!gamepad1.dpad_up && !gamepad1.dpad_down) {
+                shooterDebounce = false;
+            }
+
+            // Telemetry updates
+            telemetry.addData("Shoot Sequence State", shootState);
+            telemetry.addData("Shots Progress", shootState == ShootState.IDLE ? "IDLE" : (shotsCompleted + " / 4"));
+            telemetry.addData("Shot 1 Verified Vel", shotVelocities[0]);
+            telemetry.addData("Shot 2 Verified Vel", shotVelocities[1]);
+            telemetry.addData("Shot 3 Verified Vel", shotVelocities[2]);
+            telemetry.addData("Shot 4 Verified Vel", shotVelocities[3]);
+            telemetry.addData("Transfer", transferOn ? "ON" : "OFF");
+            telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
+            telemetry.addData("Target Shooting Velocity", shooterVelocity);
+            if (Outtake != null) {
+                telemetry.addData("Outtake 1 Velocity", Outtake.getVelocity());
+            }
+            if (Constants.Outtake2nd != null) {
+                telemetry.addData("Outtake 2 Velocity", Constants.Outtake2nd.getVelocity());
+            }
+            if (Constants.adjust != null) {
+                telemetry.addData("Adjust Position", adjustPosition);
+                telemetry.addData("adjust position", Constants.adjust.getPosition());
+            }
+            if (Constants.gate != null) {
+                telemetry.addData("Gate Position", Constants.gate.getPosition());
+            }
+            telemetry.addData("Speed timer", speedTimer);
+            telemetry.update();
+        }
+    }
+    public void drive () {
+        double y = gamepad1.left_stick_y;
+        double x = gamepad1.left_stick_x * 1.1; // Counteract imperfect strafing
+        double rx = gamepad1.right_stick_x;
+
+        // Apply deadband to prevent stick drift when joysticks rest slightly off 0
+        if (Math.abs(y) < 0.05) y = 0;
+        if (Math.abs(x) < 0.05) x = 0;
+        if (Math.abs(rx) < 0.05) rx = 0;
+
+        // Denominator is the largest motor power (absolute value) or 1
+        double denominator = Math.max(Math.abs(y) + Math.abs(x) + Math.abs(rx), 1);
+        double frontLeftPower = (y + x + rx) / denominator;
+        double backLeftPower = (y - x + rx) / denominator;
+        double frontRightPower = (y - x - rx) / denominator;
+        double backRightPower = (y + x - rx) / denominator;
+
+        Constants.front_left.setPower(frontLeftPower);
+        Constants.back_left.setPower(backLeftPower);
+        Constants.front_right.setPower(frontRightPower);
+        Constants.back_right.setPower(backRightPower);
+    }
+}
