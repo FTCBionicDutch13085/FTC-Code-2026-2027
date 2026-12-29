@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
 import static org.firstinspires.ftc.teamcode.pedro.Constants.Outtake;
+import static org.firstinspires.ftc.teamcode.pedro.Constants.adjust;
 import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.D;
 import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.F;
 import static org.firstinspires.ftc.teamcode.pedro.PIDF_Coefficients.I;
@@ -13,7 +14,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 @TeleOp
@@ -22,6 +22,7 @@ public class MecanumTeleOp extends LinearOpMode {
     private double shooterVelocity = 1500;            // Target shooting velocity in ticks/sec
     private final double shooterIdleVelocity = 750;   // Baseline idle velocity (~0.3 power)
     private boolean shooterDebounce = false;
+
     // Automated 4-shot state machine
     private enum ShootState {
         IDLE,
@@ -29,6 +30,7 @@ public class MecanumTeleOp extends LinearOpMode {
         OPEN_GATE,
         CLOSE_GATE_PAUSE
     }
+
     private ShootState shootState = ShootState.IDLE;
     private int shotsCompleted = 0;
     private final ElapsedTime shootTimer = new ElapsedTime();
@@ -68,12 +70,12 @@ public class MecanumTeleOp extends LinearOpMode {
             Constants.front_right.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
             Constants.back_right.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
-
+        {
         // Configure both Outtake motors for velocity control
         if (Outtake != null) {
             Outtake.setDirection(DcMotorEx.Direction.REVERSE);
             Outtake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-            Outtake.setVelocityPIDFCoefficients(D,I,P,F);
+            Outtake.setVelocityPIDFCoefficients(D, I, P, F);
             double activeTarget = gamepad1.y ? TARGET_VELOCITY1 : TARGET_VELOCITY2;
             Outtake.setVelocity(activeTarget);
             double curvelocity = Outtake.getVelocity();
@@ -93,13 +95,25 @@ public class MecanumTeleOp extends LinearOpMode {
         if (Constants.adjust != null) {
             Constants.adjust.setPosition(0.34);
         }
-
+    }
         waitForStart();
 
         if (isStopRequested()) return;
 
         while (opModeIsActive()) {
             drive();
+            if (Constants.RedObject()) {
+                adjust.setPosition(.1/*?*/);
+                telemetry.addData("Detected", "RED NECTAR");
+            } else if (Constants.BlueObject()) {
+                adjust.setPosition(.1/*?*/);
+                telemetry.addData("Detected", "BLUE NECTAR");
+            } else if (Constants.YellowObject()) {
+                adjust.setPosition(.14);
+                telemetry.addData("Detected", "POLLEN");
+            } else {
+                telemetry.addData("Detected", "None");
+            }
                 if (gamepad1.y && !yDebounce && shootState == ShootState.IDLE) {
                     shotsCompleted = 0;
                     speedTimer.reset();
@@ -261,30 +275,37 @@ public class MecanumTeleOp extends LinearOpMode {
             }
 
             // Telemetry updates
-            telemetry.addData("Shoot Sequence State", shootState);
-            telemetry.addData("Shots Progress", shootState == ShootState.IDLE ? "IDLE" : (shotsCompleted + " / 4"));
-            telemetry.addData("Shot 1 Verified Vel", shotVelocities[0]);
-            telemetry.addData("Shot 2 Verified Vel", shotVelocities[1]);
-            telemetry.addData("Shot 3 Verified Vel", shotVelocities[2]);
-            telemetry.addData("Shot 4 Verified Vel", shotVelocities[3]);
-            telemetry.addData("Transfer", transferOn ? "ON" : "OFF");
-            telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
-            telemetry.addData("Target Shooting Velocity", shooterVelocity);
-            if (Outtake != null) {
-                telemetry.addData("Outtake 1 Velocity", Outtake.getVelocity());
+            {
+                telemetry.addData("Shoot Sequence State", shootState);
+                telemetry.addData("Shots Progress", shootState == ShootState.IDLE ? "IDLE" : (shotsCompleted + " / 4"));
+                telemetry.addData("Shot 1 Verified Vel", shotVelocities[0]);
+                telemetry.addData("Shot 2 Verified Vel", shotVelocities[1]);
+                telemetry.addData("Shot 3 Verified Vel", shotVelocities[2]);
+                telemetry.addData("Shot 4 Verified Vel", shotVelocities[3]);
+                telemetry.addData("Transfer", transferOn ? "ON" : "OFF");
+                telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
+                telemetry.addData("Target Shooting Velocity", shooterVelocity);
+                if (Outtake != null) {
+                    telemetry.addData("Outtake 1 Velocity", Outtake.getVelocity());
+                }
+                if (Constants.Outtake2nd != null) {
+                    telemetry.addData("Outtake 2 Velocity", Constants.Outtake2nd.getVelocity());
+                }
+                if (Constants.adjust != null) {
+                    telemetry.addData("Adjust Position", adjustPosition);
+                    telemetry.addData("adjust position", Constants.adjust.getPosition());
+                }
+                if (Constants.gate != null) {
+                    telemetry.addData("Gate Position", Constants.gate.getPosition());
+                }
+                if (Constants.Color != null) {
+                    telemetry.addData("Red", Constants.Color.red());
+                    telemetry.addData("Blue", Constants.Color.blue());
+                    telemetry.addData("Yellow", Math.min(Constants.Color.red(), Constants.Color.green()));
+                }
+                telemetry.addData("Speed timer", speedTimer);
+                telemetry.update();
             }
-            if (Constants.Outtake2nd != null) {
-                telemetry.addData("Outtake 2 Velocity", Constants.Outtake2nd.getVelocity());
-            }
-            if (Constants.adjust != null) {
-                telemetry.addData("Adjust Position", adjustPosition);
-                telemetry.addData("adjust position", Constants.adjust.getPosition());
-            }
-            if (Constants.gate != null) {
-                telemetry.addData("Gate Position", Constants.gate.getPosition());
-            }
-            telemetry.addData("Speed timer", speedTimer);
-            telemetry.update();
         }
     }
     public void drive () {

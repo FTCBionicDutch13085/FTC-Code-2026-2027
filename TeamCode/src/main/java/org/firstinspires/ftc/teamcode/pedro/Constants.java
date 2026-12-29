@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.robotcore.hardware.ColorSensor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -27,8 +28,9 @@ public class Constants {
     public static Servo gate;
     public static Servo LF;
     public static Servo RF;
+    public static ColorSensor Color;
 
-    // ---------------- Drivetrain ----------------
+    //DriveTrain
     public static MecanumConfig drivetrainConfig = new MecanumConfig(
             c -> {
                 c.frontLeftName.set("front_left");
@@ -45,7 +47,7 @@ public class Constants {
             }
     );
 
-    // ---------------- Localizer (goBILDA Pinpoint, 4-bar pods) ----------------
+    //Tuning for Localizer (Pinpoint)
     public static PinpointConfig localizerConfig = new PinpointConfig(
             c -> {
                 c.name.set("pinpoint");
@@ -113,5 +115,30 @@ public class Constants {
         } catch (Exception e) {
 
         }
+        try {
+            Color = h.get(ColorSensor.class, "Color");
+        } catch (Exception e) {
+
+        }
+    }
+    public static boolean RedObject() {
+        if (Color == null) return false;
+        int redV = Color.red();
+        int blueV = Color.blue();
+        return (redV > 150) && (redV > blueV + 50);
+
+    }
+    public static boolean BlueObject() {
+        if (Color == null) return false;
+        int blueV = Color.blue();
+        int redV = Color.red();
+        return (blueV > 150) && (blueV > redV + 50);
+    }
+    public static boolean YellowObject() {
+        if (Color == null) return false;
+        int redV = Color.red();
+        int greenV = Color.green();
+        int blueV = Color.blue();
+        return (redV > 100) && (greenV > 100) && (blueV < 80);
     }
 }
